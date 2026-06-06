@@ -1,0 +1,59 @@
+name: Release Go Module
+
+on:
+  release:
+    types: [created, published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-go-module-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  index:
+    name: Index release on proxy.golang.org
+    runs-on: ubuntu-latest
+    if: ${{ github.event.release.draft == false }}
+
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Test
+        run: go test ./...
+
+      - name: Verify Windows build
+        run: GOOS=windows GOARCH=amd64 go test -exec true ./...
+
+      - name: Publish module version to Go proxy
+        env:
+          VERSION: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+
+          module_path="$(go list -m)"
+
+          if ! printf '%s\n' "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$'; then
+            echo "Release tag '$VERSION' is not a Go module semantic version like v1.2.3." >&2
+            exit 1
+          fi
+
+          for attempt in 1 2 3 4 5; do
+            if GOPROXY=https://proxy.golang.org GONOSUMDB= go list -m "$module_path@$VERSION"; then
+              exit 0
+            fi
+
+            sleep "$((attempt * 10))"
+          done
+
+          GOPROXY=https://proxy.golang.org GONOSUMDB= go list -m "$module_path@$VERSION"
