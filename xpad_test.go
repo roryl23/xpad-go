@@ -19,6 +19,16 @@ func TestDeviceInfoIsXpad(t *testing.T) {
 			want: true,
 		},
 		{
+			name: "xinput driver",
+			info: DeviceInfo{Driver: "xinput"},
+			want: true,
+		},
+		{
+			name: "xinput name",
+			info: DeviceInfo{Name: "XInput Controller 1"},
+			want: true,
+		},
+		{
 			name: "name xbox",
 			info: DeviceInfo{Name: "Xbox 360 Controller"},
 			want: true,

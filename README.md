@@ -1,18 +1,22 @@
 # xpad-go
 
-Go bindings for the Linux kernel `xpad` driver (evdev, joystick, sysfs).
+Go bindings for Xbox-compatible controllers.
+
+On Linux, this package targets the kernel `xpad` driver (evdev, joystick,
+sysfs). On Windows, it uses XInput and exposes connected controllers as
+`xinput://0` through `xinput://3`.
 
 ## Support
 
-- Wired Xbox 360 controller only (this is the only device tested/supported today).
+- Linux: wired Xbox 360 controller only (this is the only device tested/supported today).
+- Windows: XInput-compatible controllers, with discovery, input polling, and rumble.
 - PRs welcome for broader controller support and other features.
 
-Let me reiterate and clarify; This software was written in an afternoon and barely covers a single use case,
-that is, button presses on the Xbox 360 controller.
-Use at your own risk. If you have a problem feel free to open an issue, and I may get to it in my free time.
-
-Basically, under no circumstances can I be expected to add support for other use cases.
 If you need something implemented, be the change you want to see in the world and open a PR!
+
+Linux-only APIs: joystick devices, sysfs LED control, and kernel module
+parameters. Windows-only paths do not have an underlying `os.File` or file
+descriptor, so `File` and `FD` return `ErrNotImplemented`.
 
 ## Install the xpad driver (Linux)
 
@@ -52,33 +56,57 @@ go get github.com/roryl23/xpad-go
 ## Quick start
 
 ```go
-devices, err := xpad.FindXpadDevices()
-if err != nil {
-	// handle error
-}
-if len(devices) == 0 {
-	// no controllers found
-}
+package xpad
 
-dev, err := xpad.OpenDevice(devices[0])
-if err != nil {
-	// handle error
-}
-defer dev.Close()
+func ExampleDevice_ReadEvent() {
+	devices, err := FindXpadDevices()
+	if err != nil {
+		panic(err)
+	}
+	if len(devices) == 0 {
+		panic(ErrNotFound)
+	}
 
-event, err := dev.ReadEvent(-1)
-if err != nil {
-	// handle error
+	dev, err := OpenDevice(devices[0])
+	if err != nil {
+		panic(err)
+	}
+	defer func() {
+		if err := dev.Close(); err != nil {
+			panic(err)
+		}
+	}()
+
+	event, err := dev.ReadEvent(-1)
+	if err != nil {
+		panic(err)
+	}
+	_ = event
 }
-_ = event
 ```
 
-## LED control
+On Windows, `FindXpadDevices` scans XInput slots and returns paths like
+`xinput://0`. `ReadEvent` polls XInput state changes and maps them to the
+existing event constants.
+
+## LED control (Linux)
 
 ```go
-info := devices[0]
-if err := info.SetLED(xpad.LEDPlayer1); err != nil {
-	// handle error
+package xpad
+
+func ExampleDeviceInfo_SetLED() {
+	devices, err := FindXpadDevices()
+	if err != nil {
+		panic(err)
+	}
+	if len(devices) == 0 {
+		panic(ErrNotFound)
+	}
+
+	info := devices[0]
+	if err := info.SetLED(LEDPlayer1); err != nil {
+		panic(err)
+	}
 }
 ```
 
@@ -97,29 +125,61 @@ LED command values:
 ## Rumble
 
 ```go
-id, err := dev.UploadRumble(xpad.NewRumbleEffect(0xffff, 0x7fff, 500*time.Millisecond))
-if err != nil {
-	// handle error
-}
-if err := dev.PlayEffect(id, 1); err != nil {
-	// handle error
+package xpad
+
+import "time"
+
+func ExampleDevice_Rumble() {
+	dev, err := OpenFirstXpad()
+	if err != nil {
+		panic(err)
+	}
+	defer func() {
+		if err := dev.Close(); err != nil {
+			panic(err)
+		}
+	}()
+
+	id, err := dev.UploadRumble(NewRumbleEffect(0xffff, 0x7fff, 500*time.Millisecond))
+	if err != nil {
+		panic(err)
+	}
+	if err := dev.PlayEffect(id, 1); err != nil {
+		panic(err)
+	}
 }
 ```
 
-## Joystick API
+## Joystick API (Linux)
 
 ```go
-js, err := info.OpenJoystick()
-if err != nil {
-	// handle error
-}
-defer js.Close()
+package xpad
 
-evt, err := js.ReadEvent(-1)
-if err != nil {
-	// handle error
+func ExampleJoystick_ReadEvent() {
+	devices, err := FindXpadDevices()
+	if err != nil {
+		panic(err)
+	}
+	if len(devices) == 0 {
+		panic(ErrNotFound)
+	}
+
+	js, err := devices[0].OpenJoystick()
+	if err != nil {
+		panic(err)
+	}
+	defer func() {
+		if err := js.Close(); err != nil {
+			panic(err)
+		}
+	}()
+
+	evt, err := js.ReadEvent(-1)
+	if err != nil {
+		panic(err)
+	}
+	_ = evt
 }
-_ = evt
 ```
 
 ## Tests
@@ -133,6 +193,12 @@ XPAD_INTERACTIVE=1 go test -run TestIntegrationControllerButtons -v
 
 Use `XPAD_EVENT_PATH` or `XPAD_JOYSTICK_PATH` to point tests at a specific
 controller if discovery fails.
+
+To verify the Windows build from another platform:
+
+```bash
+GOOS=windows GOARCH=amd64 go test -exec true ./...
+```
 
 ## Resources
 

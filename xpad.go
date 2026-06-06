@@ -19,6 +19,8 @@ type Device struct {
 	Path     string
 	file     *os.File
 	readOnly bool
+	closed   bool
+	platform any
 }
 
 // Event represents an input_event from the Linux input subsystem.
@@ -32,42 +34,52 @@ type Event struct {
 // EventKind classifies an input event (EV_*).
 type EventKind uint16
 
-const (
-	EventUnknown EventKind = 0
-)
-
 // Open opens an xpad device by path.
 func Open(path string) (*Device, error) {
-	file, readOnly, err := openReadWriteOrReadOnly(path)
-	if err != nil {
-		return nil, err
-	}
-	return &Device{Path: path, file: file, readOnly: readOnly}, nil
+	return openPath(path)
 }
 
 // Close closes the device.
 func (d *Device) Close() error {
-	if d == nil || d.file == nil {
+	if d == nil || d.isClosed() {
 		return nil
 	}
-	err := d.file.Close()
+
+	var err error
+	if d.file != nil {
+		err = d.file.Close()
+	}
+	if closer, ok := d.platform.(interface{ close() error }); ok {
+		if platformErr := closer.close(); err == nil {
+			err = platformErr
+		}
+	}
+
 	d.file = nil
 	d.readOnly = false
+	d.platform = nil
+	d.closed = true
 	return err
 }
 
 // File returns the underlying file handle when open.
 func (d *Device) File() (*os.File, error) {
-	if d == nil || d.file == nil {
+	if d == nil || d.isClosed() {
 		return nil, ErrClosed
+	}
+	if d.file == nil {
+		return nil, ErrNotImplemented
 	}
 	return d.file, nil
 }
 
 // FD returns the underlying file descriptor when open.
 func (d *Device) FD() (uintptr, error) {
-	if d == nil || d.file == nil {
+	if d == nil || d.isClosed() {
 		return 0, ErrClosed
+	}
+	if d.file == nil {
+		return 0, ErrNotImplemented
 	}
 	return d.file.Fd(), nil
 }
@@ -87,7 +99,7 @@ func OpenDevice(info DeviceInfo) (*Device, error) {
 
 // ReadEvent blocks until the next event or timeout.
 func (d *Device) ReadEvent(timeout time.Duration) (Event, error) {
-	if d == nil || d.file == nil {
+	if d == nil || d.isClosed() {
 		return Event{}, ErrClosed
 	}
 	return readEvent(d, timeout)
@@ -95,8 +107,12 @@ func (d *Device) ReadEvent(timeout time.Duration) (Event, error) {
 
 // SendEvent writes an input_event to the device.
 func (d *Device) SendEvent(ev Event) error {
-	if d == nil || d.file == nil {
+	if d == nil || d.isClosed() {
 		return ErrClosed
 	}
 	return writeEvent(d, ev)
+}
+
+func (d *Device) isClosed() bool {
+	return d == nil || d.closed || (d.file == nil && d.platform == nil)
 }
