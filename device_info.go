@@ -31,6 +31,10 @@ type DeviceInfo struct {
 
 // IsXpad reports whether the device appears to be handled by the xpad driver.
 func (d DeviceInfo) IsXpad() bool {
+	if d.VendorID == 0x045e {
+		return true
+	}
+
 	driver := strings.ToLower(d.Driver)
 	if strings.Contains(driver, "xpad") || strings.Contains(driver, "xinput") {
 		return true

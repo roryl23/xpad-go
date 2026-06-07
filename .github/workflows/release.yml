@@ -35,6 +35,9 @@ jobs:
       - name: Verify Windows build
         run: GOOS=windows GOARCH=amd64 go test -exec true ./...
 
+      - name: Verify macOS fallback build
+        run: GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go test -exec true ./...
+
       - name: Publish module version to Go proxy
         env:
           VERSION: ${{ github.event.release.tag_name }}

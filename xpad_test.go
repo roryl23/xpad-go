@@ -29,6 +29,11 @@ func TestDeviceInfoIsXpad(t *testing.T) {
 			want: true,
 		},
 		{
+			name: "microsoft vendor",
+			info: DeviceInfo{VendorID: 0x045e},
+			want: true,
+		},
+		{
 			name: "name xbox",
 			info: DeviceInfo{Name: "Xbox 360 Controller"},
 			want: true,

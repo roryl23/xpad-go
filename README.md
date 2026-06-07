@@ -4,19 +4,23 @@ Go bindings for Xbox-compatible controllers.
 
 On Linux, this package targets the kernel `xpad` driver (evdev, joystick,
 sysfs). On Windows, it uses XInput and exposes connected controllers as
-`xinput://0` through `xinput://3`.
+`xinput://0` through `xinput://3`. On macOS, it uses IOKit HID and exposes
+connected controllers as `iokit://...` devices.
 
 ## Support
 
 - Linux: wired Xbox 360 controller only (this is the only device tested/supported today).
 - Windows: XInput-compatible controllers, with discovery, input polling, and rumble.
+- macOS: IOKit HID game controllers, with discovery and input polling. Rumble is not supported.
 - PRs welcome for broader controller support and other features.
 
 If you need something implemented, be the change you want to see in the world and open a PR!
 
 Linux-only APIs: joystick devices, sysfs LED control, and kernel module
-parameters. Windows-only paths do not have an underlying `os.File` or file
-descriptor, so `File` and `FD` return `ErrNotImplemented`.
+parameters. Windows and macOS native controller paths do not have an underlying
+`os.File` or file descriptor, so `File` and `FD` return `ErrNotImplemented`.
+The macOS IOKit backend requires cgo; builds with cgo disabled return
+`ErrNotImplemented` for discovery/opening.
 
 ## Install the xpad driver (Linux)
 
@@ -86,8 +90,9 @@ func ExampleDevice_ReadEvent() {
 ```
 
 On Windows, `FindXpadDevices` scans XInput slots and returns paths like
-`xinput://0`. `ReadEvent` polls XInput state changes and maps them to the
-existing event constants.
+`xinput://0`. On macOS, it scans IOKit HID game controllers and returns paths
+like `iokit://...`. `ReadEvent` polls platform state changes and maps them to
+the existing event constants.
 
 ## LED control (Linux)
 
@@ -198,6 +203,12 @@ To verify the Windows build from another platform:
 
 ```bash
 GOOS=windows GOARCH=amd64 go test -exec true ./...
+```
+
+To verify the macOS fallback build from another platform:
+
+```bash
+GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go test -exec true ./...
 ```
 
 ## Resources
