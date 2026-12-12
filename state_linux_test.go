@@ -53,8 +53,9 @@ func TestEvdevReaderIsolation(t *testing.T) {
 	if err := d.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reader.Stat(); !errors.Is(err, os.ErrClosed) {
-		t.Fatalf("snapshot reader after Close: %v, want closed file", err)
+	// Unlike Stat, Close translates the poller's closed-file error to os.ErrClosed.
+	if err := reader.Close(); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("reader.Close() after Device.Close() = %v, want os.ErrClosed", err)
 	}
 }
 
