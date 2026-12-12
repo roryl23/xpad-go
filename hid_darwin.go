@@ -37,10 +37,8 @@ typedef struct {
 typedef struct {
 	uint32_t usage_page;
 	uint32_t usage;
-	uint32_t element_type;
 	int32_t logical_min;
 	int32_t logical_max;
-	int32_t value;
 } xpad_hid_element_info;
 
 typedef struct {
@@ -167,7 +165,6 @@ static int xpad_hid_get_value(IOHIDDeviceRef device, IOHIDElementRef element, in
 	IOHIDValueRef value_ref = NULL;
 	IOReturn ret = IOHIDDeviceGetValue(device, element, &value_ref);
 	if (ret != kIOReturnSuccess || value_ref == NULL) {
-		*out = 0;
 		return 0;
 	}
 	*out = (int32_t)IOHIDValueGetIntegerValue(value_ref);
@@ -385,7 +382,7 @@ static int xpad_hid_element_count(xpad_hid_device *device) {
 	return device->element_count;
 }
 
-static int xpad_hid_element_info(xpad_hid_device *device, int index, xpad_hid_element_info *out_info) {
+static int xpad_hid_get_element_info(xpad_hid_device *device, int index, xpad_hid_element_info *out_info) {
 	if (device == NULL || index < 0 || index >= device->element_count || out_info == NULL) {
 		return 0;
 	}
@@ -393,11 +390,14 @@ static int xpad_hid_element_info(xpad_hid_device *device, int index, xpad_hid_el
 	memset(out_info, 0, sizeof(*out_info));
 	out_info->usage_page = IOHIDElementGetUsagePage(element);
 	out_info->usage = IOHIDElementGetUsage(element);
-	out_info->element_type = IOHIDElementGetType(element);
 	out_info->logical_min = (int32_t)IOHIDElementGetLogicalMin(element);
 	out_info->logical_max = (int32_t)IOHIDElementGetLogicalMax(element);
-	xpad_hid_get_value(device->device, element, &out_info->value);
 	return 1;
+}
+
+static void xpad_hid_ignore_element(xpad_hid_device *device, int index) {
+	CFRelease(device->elements[index]);
+	device->elements[index] = NULL;
 }
 
 static int xpad_hid_poll_values(xpad_hid_device *device, int32_t *values, int max_values) {
@@ -405,7 +405,9 @@ static int xpad_hid_poll_values(xpad_hid_device *device, int32_t *values, int ma
 		return -1;
 	}
 	for (int i = 0; i < device->element_count; i++) {
-		xpad_hid_get_value(device->device, device->elements[i], &values[i]);
+		if (device->elements[i] != NULL && !xpad_hid_get_value(device->device, device->elements[i], &values[i])) {
+			return -1;
+		}
 	}
 	return device->element_count;
 }
@@ -419,15 +421,6 @@ import (
 
 type darwinHIDDevice struct {
 	ptr *C.xpad_hid_device
-}
-
-type darwinHIDElementInfo struct {
-	UsagePage  uint32
-	Usage      uint32
-	Type       uint32
-	LogicalMin int32
-	LogicalMax int32
-	Value      int32
 }
 
 func darwinHIDListDevices() ([]DeviceInfo, error) {
@@ -484,28 +477,30 @@ func (d *darwinHIDDevice) close() error {
 	return nil
 }
 
-func (d *darwinHIDDevice) elementInfos() ([]darwinHIDElementInfo, error) {
+func (d *darwinHIDDevice) elements() ([]darwinElement, error) {
 	if d == nil || d.ptr == nil {
 		return nil, ErrClosed
 	}
 
 	count := int(C.xpad_hid_element_count(d.ptr))
-	infos := make([]darwinHIDElementInfo, 0, count)
-	for i := 0; i < count; i++ {
+	elements := make([]darwinElement, count)
+	for i := range elements {
 		var raw C.xpad_hid_element_info
-		if C.xpad_hid_element_info(d.ptr, C.int(i), &raw) == 0 {
+		if C.xpad_hid_get_element_info(d.ptr, C.int(i), &raw) == 0 {
 			return nil, fmt.Errorf("xpad: failed to inspect IOKit HID element %d", i)
 		}
-		infos = append(infos, darwinHIDElementInfo{
+		elements[i] = newDarwinElement(darwinHIDElementInfo{
 			UsagePage:  uint32(raw.usage_page),
 			Usage:      uint32(raw.usage),
-			Type:       uint32(raw.element_type),
 			LogicalMin: int32(raw.logical_min),
 			LogicalMax: int32(raw.logical_max),
-			Value:      int32(raw.value),
 		})
+		if !elements[i].mapped {
+			// Unreadable vendor controls must not cause a mapped input poll to fail.
+			C.xpad_hid_ignore_element(d.ptr, C.int(i))
+		}
 	}
-	return infos, nil
+	return elements, nil
 }
 
 func (d *darwinHIDDevice) pollValues(values []int32) error {

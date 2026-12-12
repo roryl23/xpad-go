@@ -151,11 +151,8 @@ func readEvent(d *Device, timeout time.Duration) (Event, error) {
 			return ev, nil
 		}
 
-		state, err := xinputGetState(device.index)
+		state, err := device.poll()
 		if err != nil {
-			if isXInputNotConnected(err) {
-				return Event{}, ErrNotFound
-			}
 			return Event{}, err
 		}
 

@@ -42,9 +42,10 @@ var (
 )
 
 type xinputBackend struct {
-	getState *syscall.LazyProc
-	setState *syscall.LazyProc
-	err      error
+	getState        *syscall.LazyProc
+	setState        *syscall.LazyProc
+	getCapabilities *syscall.LazyProc
+	err             error
 }
 
 type xinputState struct {
@@ -65,6 +66,14 @@ type xinputGamepad struct {
 type xinputVibration struct {
 	LeftMotorSpeed  uint16
 	RightMotorSpeed uint16
+}
+
+type xinputCapabilities struct {
+	Type      uint8
+	SubType   uint8
+	Flags     uint16
+	Gamepad   xinputGamepad
+	Vibration xinputVibration
 }
 
 type xinputDevice struct {
@@ -95,7 +104,11 @@ func loadXInput() xinputBackend {
 			continue
 		}
 
-		return xinputBackend{getState: getState, setState: setState}
+		return xinputBackend{
+			getState:        getState,
+			setState:        setState,
+			getCapabilities: dll.NewProc("XInputGetCapabilities"),
+		}
 	}
 
 	errs := append([]error{errXInputNotAvailable}, loadErrs...)
@@ -120,6 +133,29 @@ func xinputGetState(index uint32) (xinputState, error) {
 		return xinputState{}, syscall.Errno(ret)
 	}
 	return state, nil
+}
+
+func (d *xinputDevice) poll() (xinputState, error) {
+	state, err := xinputGetState(d.index)
+	if isXInputNotConnected(err) {
+		return xinputState{}, ErrNotFound
+	}
+	return state, err
+}
+
+func (d *xinputDevice) capabilities() (xinputCapabilities, error) {
+	if err := xinput.getCapabilities.Find(); err != nil {
+		return xinputCapabilities{}, err
+	}
+	var caps xinputCapabilities
+	ret, _, _ := xinput.getCapabilities.Call(uintptr(d.index), 0, uintptr(unsafe.Pointer(&caps)))
+	if ret == xinputErrorDeviceNotConnected {
+		return xinputCapabilities{}, ErrNotFound
+	}
+	if ret != xinputErrorSuccess {
+		return xinputCapabilities{}, syscall.Errno(ret)
+	}
+	return caps, nil
 }
 
 func xinputSetVibration(index uint32, strong, weak uint16) error {

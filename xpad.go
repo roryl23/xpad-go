@@ -23,7 +23,8 @@ type Device struct {
 	platform any
 }
 
-// Event represents an input_event from the Linux input subsystem.
+// Event represents an evdev input event or a change mapped to evdev codes
+// by the Windows or macOS backend.
 type Event struct {
 	When  time.Time
 	Kind  EventKind

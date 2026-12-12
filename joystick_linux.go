@@ -215,20 +215,21 @@ func (j *Joystick) SetButtonMap(mapping []uint16) error {
 	return ioctl.CallPtr(fd, jsioCSBTNMAP(), unsafe.Pointer(&arr[0]))
 }
 
-// Correction returns the joystick correction values.
+// Correction returns the correction for the first joystick axis.
 func (j *Joystick) Correction() (JoystickCorrection, error) {
 	if j == nil || j.file == nil {
 		return JoystickCorrection{}, ErrClosed
 	}
 	fd, _ := j.FD()
-	var corr JoystickCorrection
-	if err := ioctl.CallPtr(fd, jsioCGCORR(), unsafe.Pointer(&corr)); err != nil {
+	// The ioctl encodes one js_corr but transfers one per axis.
+	var corrections [AbsCnt]JoystickCorrection
+	if err := ioctl.CallPtr(fd, jsioCGCORR(), unsafe.Pointer(&corrections)); err != nil {
 		return JoystickCorrection{}, err
 	}
-	return corr, nil
+	return corrections[0], nil
 }
 
-// SetCorrection updates joystick correction values.
+// SetCorrection updates the first joystick axis without changing the others.
 func (j *Joystick) SetCorrection(corr JoystickCorrection) error {
 	if j == nil || j.file == nil {
 		return ErrClosed
@@ -237,7 +238,12 @@ func (j *Joystick) SetCorrection(corr JoystickCorrection) error {
 		return ErrReadOnly
 	}
 	fd, _ := j.FD()
-	return ioctl.CallPtr(fd, jsioCSCORR(), unsafe.Pointer(&corr))
+	var corrections [AbsCnt]JoystickCorrection
+	if err := ioctl.CallPtr(fd, jsioCGCORR(), unsafe.Pointer(&corrections)); err != nil {
+		return err
+	}
+	corrections[0] = corr
+	return ioctl.CallPtr(fd, jsioCSCORR(), unsafe.Pointer(&corrections))
 }
 
 // ReadEvent blocks until the next joystick event or timeout.

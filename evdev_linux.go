@@ -36,6 +36,10 @@ func evioCGBIT(ev EventKind, length uint) uint {
 	return ioctl.IOC(ioctl.DirRead, evdevIOCBase, uint(0x20)+uint(ev), length)
 }
 
+func evioCGKEY(length uint) uint {
+	return ioctl.IOR(evdevIOCBase, 0x18, length)
+}
+
 func evioCGABS(code uint16) uint {
 	return ioctl.IOR(evdevIOCBase, uint(0x40)+uint(code), ioctl.Size(AbsInfo{}))
 }
@@ -152,24 +156,26 @@ func (d *Device) Grab(grab bool) error {
 		return ErrClosed
 	}
 	fd, _ := d.FD()
-	var value int32
+	var value uintptr
 	if grab {
 		value = 1
 	}
-	return ioctl.CallPtr(fd, evioCGRAB(), unsafe.Pointer(&value))
+	return ioctl.Call(fd, evioCGRAB(), value)
 }
 
 func (d *Device) eventBitset(ev EventKind, max uint16) ([]byte, error) {
 	if d == nil || d.file == nil {
 		return nil, ErrClosed
 	}
-	length := bitsetBytes(max)
-	buf := make([]byte, length)
-	fd, _ := d.FD()
-	if err := ioctl.CallPtr(fd, evioCGBIT(ev, uint(length)), unsafe.Pointer(&buf[0])); err != nil {
+	buf := make([]byte, bitsetBytes(max))
+	if err := d.readEventBits(ev, buf); err != nil {
 		return nil, err
 	}
 	return buf, nil
+}
+
+func (d *Device) readEventBits(ev EventKind, buf []byte) error {
+	return ioctl.CallPtr(d.file.Fd(), evioCGBIT(ev, uint(len(buf))), unsafe.Pointer(&buf[0]))
 }
 
 func bitsetBytes(max uint16) int {

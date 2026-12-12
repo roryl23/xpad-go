@@ -4,6 +4,7 @@ package xpad
 
 import (
 	"fmt"
+	"sync"
 	"time"
 )
 
@@ -26,15 +27,22 @@ type darwinDevice struct {
 	hid      *darwinHIDDevice
 	info     DeviceInfo
 	elements []darwinElement
+	pollMu   sync.Mutex // Protects HID access and the shared raw value buffer.
+	values   []int32
 	last     []darwinElementState
 	pending  []Event
+}
+
+type darwinHIDElementInfo struct {
+	UsagePage  uint32
+	Usage      uint32
+	LogicalMin int32
+	LogicalMax int32
 }
 
 type darwinElement struct {
 	mapped     bool
 	hat        bool
-	usagePage  uint32
-	usage      uint32
 	logicalMin int32
 	logicalMax int32
 	kind       EventKind
@@ -48,21 +56,23 @@ type darwinElementState struct {
 }
 
 func newDarwinDevice(path string, hid *darwinHIDDevice) (*darwinDevice, error) {
-	elementInfos, err := hid.elementInfos()
+	elements, err := hid.elements()
 	if err != nil {
 		return nil, err
 	}
 
 	device := &darwinDevice{
-		hid:  hid,
-		info: darwinInfoForPath(path),
+		hid:      hid,
+		info:     darwinInfoForPath(path),
+		elements: elements,
+		values:   make([]int32, len(elements)),
+		last:     make([]darwinElementState, len(elements)),
 	}
-	device.elements = make([]darwinElement, len(elementInfos))
-	device.last = make([]darwinElementState, len(elementInfos))
-	for i, info := range elementInfos {
-		element := newDarwinElement(info)
-		device.elements[i] = element
-		device.last[i] = darwinElementStateFor(element, info.Value)
+	if err := hid.pollValues(device.values); err != nil {
+		return nil, err
+	}
+	for i, element := range elements {
+		device.last[i] = darwinElementStateFor(element, device.values[i])
 	}
 	return device, nil
 }
@@ -88,8 +98,6 @@ func darwinInfoForPath(path string) DeviceInfo {
 
 func newDarwinElement(info darwinHIDElementInfo) darwinElement {
 	element := darwinElement{
-		usagePage:  info.UsagePage,
-		usage:      info.Usage,
 		logicalMin: info.LogicalMin,
 		logicalMax: info.LogicalMax,
 	}
@@ -117,8 +125,10 @@ func newDarwinElement(info darwinHIDElementInfo) darwinElement {
 		case darwinUsageHatSwitch:
 			element.hat = true
 			element.code = ABSHat0X
+		default:
+			return element
 		}
-		element.mapped = element.code != 0 || element.hat
+		element.mapped = true // ABSX is a valid zero-valued code.
 	}
 
 	return element
@@ -263,23 +273,29 @@ func (d *Device) HasEventCode(ev EventKind, code uint16) (bool, error) {
 	}
 	switch ev {
 	case EVKey, EVAbs:
-		for _, element := range device.elements {
-			if !element.mapped || element.kind != ev {
-				continue
-			}
-			if element.hat && (code == ABSHat0X || code == ABSHat0Y) {
-				return true, nil
-			}
-			if element.code == code {
-				return true, nil
-			}
-		}
-		return false, nil
+		return device.hasEventCode(ev, code), nil
 	case EVFF:
 		return false, nil
 	default:
 		return false, fmt.Errorf("xpad: unsupported event type %d", ev)
 	}
+}
+
+func (d *darwinDevice) hasEventCode(kind EventKind, code uint16) bool {
+	for _, element := range d.elements {
+		if element.mapped && element.kind == kind && (element.code == code || element.hat && code == ABSHat0Y) {
+			return true
+		}
+	}
+	return false
+}
+
+func deviceCapabilities(d *Device) (Capabilities, error) {
+	device, err := darwinDeviceFor(d)
+	if err != nil {
+		return Capabilities{}, err
+	}
+	return inputCapabilities(device.hasEventCode), nil
 }
 
 // EffectCount returns zero because generic IOKit HID rumble is not supported.
@@ -296,6 +312,43 @@ func (d *Device) Grab(grab bool) error {
 		return err
 	}
 	return ErrNotImplemented
+}
+
+func readState(d *Device) (ControllerState, error) {
+	device, err := darwinDeviceFor(d)
+	if err != nil {
+		return ControllerState{}, err
+	}
+	device.pollMu.Lock()
+	defer device.pollMu.Unlock()
+	if err := device.hid.pollValues(device.values); err != nil {
+		return ControllerState{}, err
+	}
+	return device.snapshot(), nil
+}
+
+// Snapshot reads only the raw sample, leaving the event baseline and queue intact.
+func (d *darwinDevice) snapshot() ControllerState {
+	var state ControllerState
+	for i, element := range d.elements {
+		if element.mapped && element.kind == EVKey && d.values[i] != 0 {
+			state.press(element.code)
+		}
+	}
+	// Apply axes last so analog triggers take precedence over buttons.
+	for i, element := range d.elements {
+		if !element.mapped || element.kind != EVAbs {
+			continue
+		}
+		if element.hat {
+			x, y := darwinHatXY(d.values[i], element.logicalMin, element.logicalMax)
+			state.setAxis(ABSHat0X, x, -1, 1)
+			state.setAxis(ABSHat0Y, y, -1, 1)
+		} else {
+			state.setAxis(element.code, d.values[i], element.logicalMin, element.logicalMax)
+		}
+	}
+	return state
 }
 
 func readEvent(d *Device, timeout time.Duration) (Event, error) {
@@ -360,6 +413,8 @@ func (d *darwinDevice) close() error {
 	if d == nil || d.hid == nil {
 		return nil
 	}
+	d.pollMu.Lock()
+	defer d.pollMu.Unlock()
 	return d.hid.close()
 }
 
@@ -375,13 +430,17 @@ func (d *darwinDevice) popEvent() (Event, bool) {
 }
 
 func (d *darwinDevice) poll() error {
-	values := make([]int32, len(d.elements))
-	if err := d.hid.pollValues(values); err != nil {
+	d.pollMu.Lock()
+	defer d.pollMu.Unlock()
+	if err := d.hid.pollValues(d.values); err != nil {
 		return err
 	}
+	d.updateEvents(time.Now())
+	return nil
+}
 
-	now := time.Now()
-	for i, rawValue := range values {
+func (d *darwinDevice) updateEvents(now time.Time) {
+	for i, rawValue := range d.values {
 		element := d.elements[i]
 		if !element.mapped {
 			continue
@@ -401,8 +460,6 @@ func (d *darwinDevice) poll() error {
 		}
 		d.last[i] = next
 	}
-
-	return nil
 }
 
 func darwinElementStateFor(element darwinElement, rawValue int32) darwinElementState {

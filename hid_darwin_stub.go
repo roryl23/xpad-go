@@ -4,15 +4,6 @@ package xpad
 
 type darwinHIDDevice struct{}
 
-type darwinHIDElementInfo struct {
-	UsagePage  uint32
-	Usage      uint32
-	Type       uint32
-	LogicalMin int32
-	LogicalMax int32
-	Value      int32
-}
-
 func darwinHIDListDevices() ([]DeviceInfo, error) {
 	return nil, ErrNotImplemented
 }
@@ -25,7 +16,7 @@ func (d *darwinHIDDevice) close() error {
 	return nil
 }
 
-func (d *darwinHIDDevice) elementInfos() ([]darwinHIDElementInfo, error) {
+func (d *darwinHIDDevice) elements() ([]darwinElement, error) {
 	return nil, ErrNotImplemented
 }
 

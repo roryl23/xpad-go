@@ -95,8 +95,7 @@ func (d *Device) EraseEffect(id int16) error {
 		return ErrReadOnly
 	}
 	fd, _ := d.FD()
-	value := int32(id)
-	return ioctl.CallPtr(fd, evioCRMFF(), unsafe.Pointer(&value))
+	return ioctl.Call(fd, evioCRMFF(), uintptr(id))
 }
 
 // PlayEffect starts or updates an effect. Use repeat=0 to stop.

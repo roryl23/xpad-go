@@ -36,6 +36,14 @@ func (d *Device) EffectCount() (int, error) { return 0, ErrNotImplemented }
 // Grab is not supported on non-Linux platforms.
 func (d *Device) Grab(grab bool) error { return ErrNotImplemented }
 
+func readState(d *Device) (ControllerState, error) {
+	return ControllerState{}, ErrNotImplemented
+}
+
+func deviceCapabilities(d *Device) (Capabilities, error) {
+	return Capabilities{}, ErrNotImplemented
+}
+
 func readEvent(d *Device, timeout time.Duration) (Event, error) {
 	return Event{}, ErrNotImplemented
 }

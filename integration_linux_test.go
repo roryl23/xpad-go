@@ -84,6 +84,36 @@ func TestIntegrationEvdevBasics(t *testing.T) {
 		}
 	}
 
+	caps, err := dev.Capabilities()
+	if err != nil {
+		t.Fatalf("Capabilities() error: %v", err)
+	}
+	hasRumble, err := dev.HasEventCode(EVFF, FFRumble)
+	if err != nil {
+		t.Fatalf("HasEventCode(EVFF, FFRumble) error: %v", err)
+	}
+	if caps.Rumble != (hasRumble && !dev.ReadOnly()) {
+		t.Fatalf("Rumble = %t, FF_RUMBLE = %t, read-only = %t", caps.Rumble, hasRumble, dev.ReadOnly())
+	}
+	if info.LEDPath != "" && !caps.LED {
+		t.Errorf("Capabilities() missed LED %s", info.LEDPath)
+	}
+	if info.JoystickPath != "" && os.Getenv("XPAD_JOYSTICK_PATH") == "" && !caps.Joystick {
+		t.Errorf("Capabilities() missed joystick %s", info.JoystickPath)
+	}
+	state, err := dev.State()
+	if err != nil {
+		t.Fatalf("State() error: %v", err)
+	}
+	for _, stick := range []Stick{state.LeftStick, state.RightStick} {
+		if !(stick.X >= -1 && stick.X <= 1 && stick.Y >= -1 && stick.Y <= 1) {
+			t.Errorf("stick out of range: %+v", stick)
+		}
+	}
+	if !(state.LeftTrigger >= 0 && state.LeftTrigger <= 1 && state.RightTrigger >= 0 && state.RightTrigger <= 1) {
+		t.Errorf("triggers out of range: %v, %v", state.LeftTrigger, state.RightTrigger)
+	}
+
 	if _, err := dev.ReadEvent(5 * time.Millisecond); err != nil && !errors.Is(err, ErrTimeout) {
 		t.Fatalf("ReadEvent() error: %v", err)
 	}
@@ -124,6 +154,9 @@ func TestIntegrationJoystickBasics(t *testing.T) {
 			t.Skipf("Buttons() not supported: %v", err)
 		}
 		t.Fatalf("Buttons() error: %v", err)
+	}
+	if _, err := js.Correction(); err != nil {
+		t.Fatalf("Correction() error: %v", err)
 	}
 	if _, err := js.AxisMap(); err != nil {
 		if isOptionalJoystickError(err) {

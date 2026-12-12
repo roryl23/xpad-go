@@ -62,11 +62,11 @@ func IOWR(typ, nr, size uint) uint {
 }
 
 // Size returns the size of a value in bytes for ioctl sizing.
-func Size(v any) uint {
+func Size[T any](v T) uint {
 	return uint(unsafe.Sizeof(v))
 }
 
-// Call issues an ioctl with a raw argument pointer.
+// Call issues an ioctl with an integer argument.
 func Call(fd uintptr, req uint, arg uintptr) error {
 	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, fd, uintptr(req), arg)
 	if errno != 0 {
@@ -77,5 +77,10 @@ func Call(fd uintptr, req uint, arg uintptr) error {
 
 // CallPtr issues an ioctl using a typed pointer.
 func CallPtr(fd uintptr, req uint, ptr unsafe.Pointer) error {
-	return Call(fd, req, uintptr(ptr))
+	// Convert at the syscall boundary so stack pointers stay valid.
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, fd, uintptr(req), uintptr(ptr))
+	if errno != 0 {
+		return errno
+	}
+	return nil
 }

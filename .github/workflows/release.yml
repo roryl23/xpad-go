@@ -12,10 +12,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  test:
+    if: ${{ github.event.release.draft == false }}
+    uses: ./.github/workflows/test.yml
+
   index:
     name: Index release on proxy.golang.org
+    needs: test
     runs-on: ubuntu-latest
-    if: ${{ github.event.release.draft == false }}
 
     steps:
       - name: Check out release tag
@@ -28,15 +32,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-
-      - name: Test
-        run: go test ./...
-
-      - name: Verify Windows build
-        run: GOOS=windows GOARCH=amd64 go test -exec true ./...
-
-      - name: Verify macOS fallback build
-        run: GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go test -exec true ./...
 
       - name: Publish module version to Go proxy
         env:

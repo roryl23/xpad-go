@@ -9,10 +9,10 @@ connected controllers as `iokit://...` devices.
 
 ## Support
 
-- Linux: wired Xbox 360 controller only (this is the only device tested/supported today).
-- Windows: XInput-compatible controllers, with discovery, input polling, and rumble.
-- macOS: IOKit HID game controllers, with discovery and input polling. Rumble is not supported.
-- PRs welcome for broader controller support and other features.
+- Linux (primary): the wired Xbox 360 controller is the hardware-tested target.
+- Windows: XInput-compatible controllers, with input and rumble.
+- macOS (experimental): IOKit HID input. Button and axis mappings depend on
+  the controller's HID layout. Rumble is not supported.
 
 If you need something implemented, be the change you want to see in the world and open a PR!
 
@@ -50,6 +50,8 @@ lsmod | grep xpad
 
 Permissions: reading `/dev/input/*` and writing to `/sys/class/leds/*` typically
 require elevated privileges or a udev rule that grants your user access.
+On Linux, `State()` also needs access to `/proc/self/fd` to open a separate
+reader and leave pending `ReadEvent` input intact.
 
 ## Install the Go library
 
@@ -58,6 +60,55 @@ go get github.com/roryl23/xpad-go
 ```
 
 ## Quick start
+
+### Read current controls
+
+```go
+package main
+
+import (
+	"fmt"
+
+	"github.com/roryl23/xpad-go"
+)
+
+func main() {
+	dev, err := xpad.OpenFirstXpad()
+	if err != nil {
+		panic(err)
+	}
+	defer dev.Close()
+
+	caps, err := dev.Capabilities()
+	if err != nil {
+		panic(err)
+	}
+	state, err := dev.State()
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("A:", state.Buttons.A, "D-pad up:", state.DPad.Up)
+	fmt.Println("Left stick:", state.LeftStick, "Right trigger:", state.RightTrigger)
+	fmt.Println("Rumble:", caps.Rumble, "LED:", caps.LED)
+}
+```
+
+Call `State()` once per update to sample held controls, including buttons
+already down when the device opened. Stick axes range from -1 to 1 (right and
+down are positive), with no dead zone. Triggers range from 0 to 1. Digital
+triggers report 0 or 1. Missing controls read as zero or false.
+
+`Capabilities()` reports `LeftStick`, `RightStick`, `LeftTrigger`,
+`RightTrigger`, `DPad`, `Rumble`, `LED`, `Joystick` and `Grab` for the open
+device. Linux rumble requires a writable handle; discovering an LED or
+joystick doesn't guarantee permission to use it. Use `HasEventCode` for
+individual event codes.
+
+### Read individual changes
+
+`State()` does not drain `ReadEvent` or reset its change tracking. A press
+and release between polls can be missed. Use `ReadEvent` for individual
+changes, including Linux-specific event codes.
 
 ```go
 package xpad
@@ -199,17 +250,9 @@ XPAD_INTERACTIVE=1 go test -run TestIntegrationControllerButtons -v
 Use `XPAD_EVENT_PATH` or `XPAD_JOYSTICK_PATH` to point tests at a specific
 controller if discovery fails.
 
-To verify the Windows build from another platform:
-
-```bash
-GOOS=windows GOARCH=amd64 go test -exec true ./...
-```
-
-To verify the macOS fallback build from another platform:
-
-```bash
-GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go test -exec true ./...
-```
+Run `go test ./...` on the target OS. CI runs the tests natively on Linux,
+Windows and macOS, including macOS with cgo both enabled and disabled.
+These checks do not replace testing with a physical controller.
 
 ## Resources
 

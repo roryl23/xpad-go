@@ -12,15 +12,6 @@ import (
 
 // ListDevices scans /dev/input for event devices and enriches them via sysfs.
 func ListDevices() ([]DeviceInfo, error) {
-	jsMap, err := mapSysfsDevices("/sys/class/input/js*", "/dev/input")
-	if err != nil {
-		return nil, err
-	}
-	ledMap, err := mapSysfsDevices("/sys/class/leds/xpad*", "")
-	if err != nil {
-		return nil, err
-	}
-
 	paths, err := filepath.Glob("/dev/input/event*")
 	if err != nil {
 		return nil, err
@@ -35,12 +26,9 @@ func ListDevices() ([]DeviceInfo, error) {
 		devPath := filepath.Join(sysfs, "device")
 		if resolved, err := filepath.EvalSymlinks(devPath); err == nil {
 			info.DevicePath = resolved
-			if jsPath, ok := jsMap[resolved]; ok {
-				info.JoystickPath = jsPath
-			}
-			if ledPath, ok := ledMap[resolved]; ok {
-				info.LEDPath = ledPath
-				info.LEDBrightnessPath = filepath.Join(ledPath, "brightness")
+			info.JoystickPath, info.LEDPath = inputAccessories(resolved)
+			if info.LEDPath != "" {
+				info.LEDBrightnessPath = filepath.Join(info.LEDPath, "brightness")
 			}
 		}
 
@@ -134,24 +122,25 @@ func readLinkBase(path string) string {
 	return filepath.Base(link)
 }
 
-func mapSysfsDevices(globPattern, devPrefix string) (map[string]string, error) {
-	paths, err := filepath.Glob(globPattern)
-	if err != nil {
-		return nil, err
+// inputAccessories looks only at the resolved input device and its xpad USB
+// parent, so an individual open handle need not enumerate other controllers.
+func inputAccessories(input string) (joystick, led string) {
+	if matches, _ := filepath.Glob(filepath.Join(input, "js[0-9]*")); len(matches) != 0 {
+		joystick = filepath.Join("/dev/input", filepath.Base(matches[0]))
 	}
-	mapping := make(map[string]string, len(paths))
-	for _, sysfs := range paths {
-		deviceLink := filepath.Join(sysfs, "device")
-		resolved, err := filepath.EvalSymlinks(deviceLink)
-		if err != nil {
-			continue
-		}
-		base := filepath.Base(sysfs)
-		if devPrefix != "" {
-			mapping[resolved] = filepath.Join(devPrefix, base)
-		} else {
-			mapping[resolved] = sysfs
+
+	leds, _ := filepath.Glob(filepath.Join(input, "leds", "xpad[0-9]*"))
+	if len(leds) == 0 {
+		// xpad registers its LED on the USB device, above the interface
+		// containing input/inputN. A wireless receiver can have several;
+		// don't guess which one belongs to this controller.
+		intf := filepath.Dir(filepath.Dir(input))
+		if readLinkBase(filepath.Join(intf, "driver")) == "xpad" {
+			leds, _ = filepath.Glob(filepath.Join(filepath.Dir(intf), "leds", "xpad[0-9]*"))
 		}
 	}
-	return mapping, nil
+	if len(leds) == 1 {
+		led = filepath.Join("/sys/class/leds", filepath.Base(leds[0]))
+	}
+	return joystick, led
 }

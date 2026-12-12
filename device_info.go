@@ -5,7 +5,7 @@ import "strings"
 // DeviceInfo describes a discovered input device.
 type DeviceInfo struct {
 	// Path is the platform device path, typically /dev/input/eventX on Linux
-	// or xinput://N on Windows.
+	// or xinput://N on Windows or iokit://... on macOS.
 	Path string
 	// SysfsPath is the Linux sysfs node for the event device, typically /sys/class/input/eventX.
 	SysfsPath string

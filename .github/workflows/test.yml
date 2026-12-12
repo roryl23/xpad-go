@@ -1,0 +1,41 @@
+name: Test Go Module
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || '' }}
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Test native backend
+        env:
+          CGO_ENABLED: '1'
+        run: go test ./...
+
+      - name: Test macOS fallback
+        if: runner.os == 'macOS'
+        env:
+          CGO_ENABLED: '0'
+        run: go test ./...
